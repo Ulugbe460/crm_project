@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -23,63 +23,29 @@ import {
   X,
 } from 'lucide-react'
 
-const initialCustomers = [
-  {
-    name: 'Aziza Karimova',
-    company: 'NovaTech Solutions',
-    email: 'aziza@novatech.uz',
-    phone: '+998 90 123 45 67',
-    status: 'Faol',
-    date: '12-may, 2024',
-    value: '24 500 000 so‘m',
-    initials: 'AK',
-    color: 'bg-violet-500/15 text-violet-300',
-  },
-  {
-    name: 'Javohir Ismoilov',
-    company: 'Urban Market',
-    email: 'javohir@urban.uz',
-    phone: '+998 93 456 78 90',
-    status: 'Muzokarada',
-    date: '10-may, 2024',
-    value: '18 200 000 so‘m',
-    initials: 'JI',
-    color: 'bg-sky-500/15 text-sky-300',
-  },
-  {
-    name: 'Madina Rasulova',
-    company: 'Bright Media',
-    email: 'madina@bright.uz',
-    phone: '+998 97 234 56 78',
-    status: 'Faol',
-    date: '08-may, 2024',
-    value: '12 800 000 so‘m',
-    initials: 'MR',
-    color: 'bg-rose-500/15 text-rose-300',
-  },
-  {
-    name: 'Sardor Tursunov',
-    company: 'Green Life',
-    email: 'sardor@greenlife.uz',
-    phone: '+998 99 876 54 32',
-    status: 'Kutilmoqda',
-    date: '06-may, 2024',
-    value: '9 600 000 so‘m',
-    initials: 'ST',
-    color: 'bg-amber-500/15 text-amber-300',
-  },
-  {
-    name: 'Dilnoza Sobirova',
-    company: 'Pixel Studio',
-    email: 'dilnoza@pixel.uz',
-    phone: '+998 95 321 09 87',
-    status: 'Faol',
-    date: '04-may, 2024',
-    value: '7 450 000 so‘m',
-    initials: 'DS',
-    color: 'bg-emerald-500/15 text-emerald-300',
-  },
+const customerColors = [
+  'bg-violet-500/15 text-violet-300',
+  'bg-sky-500/15 text-sky-300',
+  'bg-rose-500/15 text-rose-300',
+  'bg-amber-500/15 text-amber-300',
+  'bg-emerald-500/15 text-emerald-300',
 ]
+
+function toCustomerView(customer) {
+  const initials = customer.name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toLocaleUpperCase()
+
+  return {
+    ...customer,
+    initials,
+    color: customerColors[(customer.id - 1) % customerColors.length],
+  }
+}
 
 const navigation = [
   { label: 'Dashboard', icon: LayoutDashboard },
@@ -134,11 +100,35 @@ const statusStyles = {
 }
 
 function App() {
-  const [customers, setCustomers] = useState(initialCustomers)
+  const [customers, setCustomers] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [query, setQuery] = useState('')
   const [activePage, setActivePage] = useState('Dashboard')
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [formError, setFormError] = useState('')
   const [savedMessage, setSavedMessage] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    async function loadCustomers() {
+      try {
+        const response = await fetch('/api/customers', { signal: controller.signal })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Mijozlarni yuklab bo‘lmadi.')
+        setCustomers(result.customers.map(toCustomerView))
+      } catch (error) {
+        if (error.name !== 'AbortError') setLoadError(error.message)
+      } finally {
+        if (!controller.signal.aborted) setIsLoading(false)
+      }
+    }
+
+    loadCustomers()
+    return () => controller.abort()
+  }, [])
 
   const filteredCustomers = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -152,43 +142,42 @@ function App() {
     )
   }, [customers, query])
 
-  function addCustomer(event) {
+  async function addCustomer(event) {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
-    const name = String(formData.get('name')).trim()
-    const company = String(formData.get('company')).trim()
-    const email = String(formData.get('email')).trim()
-    const phone = String(formData.get('phone')).trim()
-    const status = String(formData.get('status'))
-    const initials = name
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0])
-      .join('')
-      .toLocaleUpperCase()
+    const customer = Object.fromEntries(
+      ['name', 'company', 'email', 'phone', 'status'].map((field) => [
+        field,
+        String(formData.get(field) || '').trim(),
+      ]),
+    )
 
-    setCustomers((currentCustomers) => [
-      {
-        name,
-        company,
-        email,
-        phone,
-        status,
-        date: 'Bugun',
-        value: '—',
-        initials,
-        color: 'bg-violet-500/15 text-violet-300',
-      },
-      ...currentCustomers,
-    ])
-    setQuery('')
-    setSavedMessage(`${name} mijozlar ro‘yxatiga qo‘shildi`)
-    setIsModalOpen(false)
-    window.setTimeout(() => setSavedMessage(''), 3500)
+    setFormError('')
+    setIsSubmitting(true)
+    try {
+      const response = await fetch('/api/customers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(customer),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Mijozni saqlab bo‘lmadi.')
+
+      setCustomers((currentCustomers) => [toCustomerView(result.customer), ...currentCustomers])
+      setQuery('')
+      setSavedMessage(`${result.customer.name} mijozlar ro‘yxatiga qo‘shildi`)
+      setIsModalOpen(false)
+      window.setTimeout(() => setSavedMessage(''), 3500)
+    } catch (error) {
+      setFormError(error.message || 'Server bilan bog‘lanib bo‘lmadi.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   function openModal() {
     setSavedMessage('')
+    setFormError('')
     setIsModalOpen(true)
   }
 
@@ -343,9 +332,7 @@ function App() {
                     <p className="mt-5 text-sm font-medium text-slate-500">{title}</p>
                     <div className="mt-1.5 flex flex-wrap items-end justify-between gap-2">
                       <p className="text-[26px] font-semibold tracking-tight text-white">
-                        {title === 'Jami mijozlar'
-                          ? (1284 + customers.length - initialCustomers.length).toLocaleString('uz-UZ')
-                          : value}
+                        {title === 'Jami mijozlar' ? customers.length.toLocaleString('uz-UZ') : value}
                       </p>
                       <span className={`mb-1 inline-flex items-center gap-0.5 rounded-md px-1.5 py-1 text-xs font-semibold ${positive ? 'bg-emerald-400/10 text-emerald-300' : 'bg-rose-400/10 text-rose-300'}`}>
                         <TrendIcon size={13} /> {change}
@@ -376,6 +363,13 @@ function App() {
                 </div>
               </div>
 
+              {loadError && (
+                <div role="alert" className="m-5 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-sm text-rose-200">
+                  Serverdan mijozlarni olib bo‘lmadi: {loadError}
+                  <p className="mt-1 text-xs text-rose-200/70">Backendni `npm run dev:all` buyrug‘i bilan ishga tushiring.</p>
+                </div>
+              )}
+
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left">
                   <thead>
@@ -388,8 +382,13 @@ function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.045]">
+                    {isLoading && (
+                      <tr>
+                        <td colSpan="5" className="px-6 py-12 text-center text-sm text-slate-500">Mijozlar yuklanmoqda...</td>
+                      </tr>
+                    )}
                     {filteredCustomers.map((customer) => (
-                      <tr key={`${customer.email}-${customer.date}`} className="group transition hover:bg-white/[0.025]">
+                      <tr key={customer.id} className="group transition hover:bg-white/[0.025]">
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                             <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${customer.color}`}>{customer.initials}</span>
@@ -417,7 +416,7 @@ function App() {
                         </td>
                       </tr>
                     ))}
-                    {filteredCustomers.length === 0 && (
+                    {!isLoading && !loadError && filteredCustomers.length === 0 && (
                       <tr>
                         <td colSpan="5" className="px-6 py-12 text-center">
                           <Search size={22} className="mx-auto text-slate-600" />
@@ -466,7 +465,7 @@ function App() {
                 <h2 id="modal-title" className="text-lg font-semibold text-white">Yangi mijoz qo‘shish</h2>
                 <p className="mt-1 text-xs text-slate-500">Mijoz ma’lumotlarini kiriting va saqlang.</p>
               </div>
-              <button type="button" onClick={() => setIsModalOpen(false)} aria-label="Modalni yopish" className="rounded-lg p-2 text-slate-500 transition hover:bg-white/[0.06] hover:text-white">
+              <button type="button" onClick={() => setIsModalOpen(false)} disabled={isSubmitting} aria-label="Modalni yopish" className="rounded-lg p-2 text-slate-500 transition hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-50">
                 <X size={18} />
               </button>
             </div>
@@ -506,10 +505,11 @@ function App() {
                   <option>Kutilmoqda</option>
                 </select>
               </label>
+              {formError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/[0.06] px-3 py-2 text-xs text-rose-200">{formError}</p>}
               <div className="flex justify-end gap-2 border-t border-white/[0.06] pt-4">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="h-10 rounded-lg border border-white/[0.08] px-4 text-sm font-medium text-slate-400 transition hover:bg-white/[0.05] hover:text-white">Bekor qilish</button>
-                <button type="submit" className="flex h-10 items-center gap-2 rounded-lg bg-violet-500 px-4 text-sm font-semibold text-white transition hover:bg-violet-400">
-                  <Plus size={16} /> Mijozni saqlash
+                <button type="button" disabled={isSubmitting} onClick={() => setIsModalOpen(false)} className="h-10 rounded-lg border border-white/[0.08] px-4 text-sm font-medium text-slate-400 transition hover:bg-white/[0.05] hover:text-white disabled:cursor-not-allowed disabled:opacity-50">Bekor qilish</button>
+                <button type="submit" disabled={isSubmitting} className="flex h-10 items-center gap-2 rounded-lg bg-violet-500 px-4 text-sm font-semibold text-white transition hover:bg-violet-400 disabled:cursor-wait disabled:opacity-60">
+                  <Plus size={16} /> {isSubmitting ? 'Saqlanmoqda...' : 'Mijozni saqlash'}
                 </button>
               </div>
             </form>
